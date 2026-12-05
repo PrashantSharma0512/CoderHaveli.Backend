@@ -19,10 +19,22 @@ module.exports = (mongoose) => {
             phone: {
                 type: Number,
                 unique: true,
+                sparse: true
             },
             password: {
                 type: String,
-                required: true
+                required: function () {
+                    return (this.authProvider || 'local') === 'local';
+                }
+            },
+            authProvider: {
+                type: String,
+                enum: ['local', 'google', 'github'],
+                default: 'local'
+            },
+            oauthId: {
+                type: String,
+                index: true
             },
             role: {
                 type: String,

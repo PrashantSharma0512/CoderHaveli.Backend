@@ -35,8 +35,7 @@ const getCartItems = async (req, res) => {
                 path: 'items.productId',
                 select: '_id type title duration price image category',
                 populate: [
-                    { path: 'image', select: '_id url' },
-                    { path: 'category', select: '_id name' }
+                    { path: 'image', select: '_id url' }
                 ]
             });
 

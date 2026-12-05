@@ -2,7 +2,6 @@ const userSchema = require('./users.schema');
 const imageSchema = require('./images.schema');
 const courseSchema = require('./courses.schema');
 const instructorSchema = require('./instructors.schema');
-const categorySchema = require('./categories.schema');
 const codeSchema = require('./codes.schema');
 const testcaseSchema = require('./testcases.schema');
 const problemlistSchema = require('./problemlists.schema');
@@ -40,7 +39,6 @@ module.exports = (mongoose) => {
     const Image = imageSchema(mongoose);
     const Course = courseSchema(mongoose);
     const Instructor = instructorSchema(mongoose);
-    const Category = categorySchema(mongoose);
     const Code = codeSchema(mongoose);
     const TestCase = testcaseSchema(mongoose);
     const ProblemList = problemlistSchema(mongoose);
@@ -78,7 +76,6 @@ module.exports = (mongoose) => {
         Image,
         Course,
         Instructor,
-        Category,
         Code,
         TestCase,
         ProblemList,

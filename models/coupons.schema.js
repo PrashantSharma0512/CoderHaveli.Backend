@@ -29,7 +29,7 @@ module.exports = (mongoose) => {
                 default: "all"
             },
             course: { type: mongoose.Schema.Types.ObjectId, ref: "Course" }, // if specific course
-            category: { type: mongoose.Schema.Types.ObjectId, ref: "Category" }, // if specific category
+            category: { type: String, trim: true }, // if specific category
             user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, // if specific user
             // Validity
             startDate: { type: Date, default: Date.now },

@@ -1,7 +1,9 @@
 const adminController = require('../controllers/adminController');
 const Authenicated = require('../middlewares/Auth');
+const adminAuth = require('../middlewares/adminAuth');
 
-const router = require('express').Router()
+const router = require('express').Router();
+router.use(Authenicated, adminAuth);
 
 router.get('/dashboard', Authenicated, adminController.Dashboard)
 router.get('/questions', Authenicated, adminController.Questions)
@@ -16,4 +18,12 @@ router.post('/coins/adjust', Authenicated, adminController.adjustUserCoins);
 router.put('/coins/config', Authenicated, adminController.updateCoinsConfig);
 router.get('/privacy-policy', Authenicated, adminController.getPrivacyPolicy);
 router.put('/privacy-policy', Authenicated, adminController.updatePrivacyPolicy);
+
+// Course & Content Management
+router.get('/courses', Authenicated, adminController.getCourses);
+router.get('/courses/:id', Authenicated, adminController.getCourseById);
+router.post('/courses', Authenicated, adminController.createCourse);
+router.put('/courses/:id', Authenicated, adminController.updateCourse);
+router.delete('/courses/:id', Authenicated, adminController.deleteCourse);
+
 module.exports = router

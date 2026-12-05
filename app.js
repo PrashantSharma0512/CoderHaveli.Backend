@@ -121,8 +121,10 @@ app.use("/api/cart", require("./routes/cart"));
 app.use("/api/payment", require("./routes/payment"));
 
 app.use("/admin", require("./routes/admin"));
+app.use("/api/admin", require("./routes/admin"));
 
 app.use("/analytics", require("./routes/analytics"));
+app.use("/api/analytics", require("./routes/analytics"));
 
 app.use("/api/newsletter", require("./routes/newsletter"));
 

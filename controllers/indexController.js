@@ -161,7 +161,7 @@ const getCourseData = async (req, res) => {
         const { userId } = req.query;
 
         let client = null;
-        let cacheKey = userId ? `courses:user:${userId}` : "courses:all";
+        let cacheKey = userId ? `courses:v3:user:${userId}` : "courses:v3:all";
 
         // ✅ Try connecting Redis (fail silently)
         try {
@@ -222,15 +222,6 @@ const getCourseData = async (req, res) => {
             },
             { $unwind: { path: "$instructorData", preserveNullAndEmptyArrays: true } },
             {
-                $lookup: {
-                    from: "categories",
-                    localField: "category",
-                    foreignField: "_id",
-                    as: "categoryData",
-                },
-            },
-            { $unwind: { path: "$categoryData", preserveNullAndEmptyArrays: true } },
-            {
                 $match: { "imageData.imageType": "course" },
             },
             {
@@ -242,7 +233,7 @@ const getCourseData = async (req, res) => {
                     "image.url": "$imageData.url",
                     "image.imageId": "$imageData.imageId",
                     "instructor.name": "$instructorData.name",
-                    "category.name": "$categoryData.name",
+                    category: 1,
                 },
             },
         ]);
@@ -284,7 +275,7 @@ const getTutorialData = async (req, res) => {
         const Subscription = mongoose.model("Subscription");
 
         let client = null;
-        const cacheKey = userId ? `tutorial:user:${userId}` : "tutorial:all";
+        const cacheKey = userId ? `tutorial:v6:user:${userId}` : "tutorial:v6:all";
 
         // ✅ Try Redis connection (fail silently)
         try {
@@ -347,15 +338,6 @@ const getTutorialData = async (req, res) => {
             },
             { $unwind: { path: "$instructorData", preserveNullAndEmptyArrays: true } },
             {
-                $lookup: {
-                    from: "categories",
-                    localField: "category",
-                    foreignField: "_id",
-                    as: "categoryData",
-                },
-            },
-            { $unwind: { path: "$categoryData", preserveNullAndEmptyArrays: true } },
-            {
                 $project: {
                     title: 1,
                     description: 1,
@@ -366,7 +348,7 @@ const getTutorialData = async (req, res) => {
                         imageId: "$imageData.imageId"
                     },
                     instructor: { name: "$instructorData.name" },
-                    category: { name: "$categoryData.name" },
+                    category: 1,
                 },
             },
         ]);
@@ -506,8 +488,11 @@ const getInstructorData = async (req, res) => {
 
 const getCategoryData = async (req, res) => {
     try {
-        const Category = mongoose.model('Category');
-        const categoryData = await Category.find({}, { name: 1 });
+        const Course = mongoose.model('Course');
+        const categories = await Course.distinct('category', { isDeleted: false });
+        const categoryData = categories
+            .filter((name) => typeof name === 'string' && name.trim().length > 0)
+            .map((name) => ({ _id: name, id: name, name }));
         res.json(categoryData);
     } catch (error) {
         console.error('Error fetching category data:', error);
@@ -534,7 +519,6 @@ const detailedTutorialOrCourse = async (req, res) => {
 
         let detailedTutorialData = await Course.findOne(query)
             .populate("image", "url -_id")
-            .populate("category", "name -_id")
             .populate({
                 path: "instructor",
                 select: "-email",
@@ -548,7 +532,6 @@ const detailedTutorialOrCourse = async (req, res) => {
         if (!detailedTutorialData && type) {
             detailedTutorialData = await Course.findById(id)
                 .populate("image", "url -_id")
-                .populate("category", "name -_id")
                 .populate({
                     path: "instructor",
                     select: "-email",
@@ -784,15 +767,6 @@ const getCourseDetails = async (req, res) => {
             { $unwind: "$instructor" },
             {
                 $lookup: {
-                    from: "categories",
-                    localField: "category",
-                    foreignField: "_id",
-                    as: "category"
-                }
-            },
-            { $unwind: "$category" },
-            {
-                $lookup: {
                     from: "images",
                     localField: "image",
                     foreignField: "_id",
@@ -811,10 +785,7 @@ const getCourseDetails = async (req, res) => {
                         name: "$instructor.name",
                         bio: "$instructor.bio"
                     },
-                    category: {
-                        _id: "$category._id",
-                        name: "$category.name"
-                    },
+                    category: 1,
                     image: "$imagesdata.url"
                 }
             }

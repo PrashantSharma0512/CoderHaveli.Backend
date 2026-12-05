@@ -312,44 +312,19 @@ const login = async (req, res) => {
             });
         }
 
+        if (!user.password) {
+            return res.status(400).json({
+                message: `This account uses ${user.authProvider || 'OAuth'} sign-in. Please continue with ${user.authProvider || 'OAuth'}.`
+            });
+        }
+
         const isMatch = await bcrypt.compare(password, user.password);
 
         if (!isMatch) {
             return res.status(401).json({ message: 'Invalid credentials' });
         }
 
-        // Token expiration logic
-        const accessTokenExpiry = rememberMe ? '10m' : '3m';
-        const refreshTokenExpiry = rememberMe ? '30d' : '7d';
-        const refreshTokenMaxAge = rememberMe
-            ? 30 * 24 * 60 * 60 * 1000 // 30 days
-            : 7 * 24 * 60 * 60 * 1000; // 7 days
-
-        // Generate tokens
-        const accessToken = jwt.sign(
-            { userId: user._id, role: user.role },
-            process.env.ACCESS_SECRET,
-            { expiresIn: accessTokenExpiry }
-        );
-
-        const refreshToken = jwt.sign(
-            { userId: user._id },
-            process.env.REFRESH_SECRET,
-            { expiresIn: refreshTokenExpiry }
-        );
-
-        // Update user with refresh token
-        user.refreshToken = refreshToken;
-        user.modifiedAt = new Date();
-        await user.save();
-
-        // Set refresh token in HTTP-only cookie
-        res.cookie('refreshToken', refreshToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-            maxAge: refreshTokenMaxAge
-        });
+        const { accessToken } = await issueAuthTokensAndSetCookie(res, user, rememberMe);
 
         // Send access token and user info
         res.status(200).json({
@@ -424,16 +399,19 @@ const logout = async (req, res) => {
         if (refreshToken) {
             const User = mongoose.model('User');
             const decoded = jwt.decode(refreshToken);
-            await User.updateOne(
-                { _id: decoded.userId },
-                { $unset: { refreshToken: "" }, modifiedAt: new Date() }
-            );
+            if (decoded?.userId) {
+                await User.updateOne(
+                    { _id: decoded.userId },
+                    { $unset: { refreshToken: "" }, modifiedAt: new Date() }
+                );
+            }
         }
 
         res.clearCookie('refreshToken', {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
-            sameSite: 'strict'
+            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+            path: '/'
         });
 
         res.status(200).json({ message: 'Logged out successfully' });
@@ -542,6 +520,238 @@ const resetPassword = async (req, res) => {
     }
 };
 
+async function issueAuthTokensAndSetCookie(res, user, rememberMe = false) {
+    const accessTokenExpiry = rememberMe ? '10m' : '3m';
+    const refreshTokenExpiry = rememberMe ? '30d' : '7d';
+    const refreshTokenMaxAge = rememberMe
+        ? 30 * 24 * 60 * 60 * 1000
+        : 7 * 24 * 60 * 60 * 1000;
+
+    const accessToken = jwt.sign(
+        { userId: user._id, role: user.role },
+        process.env.ACCESS_SECRET,
+        { expiresIn: accessTokenExpiry }
+    );
+
+    const refreshToken = jwt.sign(
+        { userId: user._id },
+        process.env.REFRESH_SECRET,
+        { expiresIn: refreshTokenExpiry }
+    );
+
+    user.refreshToken = refreshToken;
+    user.modifiedAt = new Date();
+    await user.save();
+
+    res.cookie('refreshToken', refreshToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+        maxAge: refreshTokenMaxAge
+    });
+
+    return { accessToken, refreshToken };
+}
+
+function getOAuthConfig(provider, req) {
+    const rawBase =
+        process.env.BACKEND_URL ||
+        `${req.protocol}://${req.get('host')}`;
+    const backendBase = rawBase.replace(/\/+$/, '');
+    const redirectUri = `${backendBase}/api/auth/oauth/${provider}/callback`;
+
+    if (provider === 'google') {
+        return {
+            clientId: process.env.GOOGLE_CLIENT_ID,
+            clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+            authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+            tokenUrl: 'https://oauth2.googleapis.com/token',
+            scope: 'openid email profile',
+            redirectUri
+        };
+    }
+
+    if (provider === 'github') {
+        return {
+            clientId: process.env.GITHUB_CLIENT_ID,
+            clientSecret: process.env.GITHUB_CLIENT_SECRET,
+            authUrl: 'https://github.com/login/oauth/authorize',
+            tokenUrl: 'https://github.com/login/oauth/access_token',
+            scope: 'read:user user:email',
+            redirectUri
+        };
+    }
+
+    return null;
+}
+
+const oauthRedirect = async (req, res) => {
+    const { provider } = req.params;
+    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3001';
+    const config = getOAuthConfig(provider, req);
+
+    if (!config) {
+        return res.redirect(`${frontendUrl}/login?oauth_error=${encodeURIComponent('Unsupported OAuth provider')}`);
+    }
+
+    if (!config.clientId || !config.clientSecret) {
+        return res.redirect(
+            `${frontendUrl}/login?oauth_error=${encodeURIComponent(
+                `${provider.toUpperCase()} OAuth is not configured yet. Please set ${provider.toUpperCase()}_CLIENT_ID and ${provider.toUpperCase()}_CLIENT_SECRET in backend .env.`
+            )}`
+        );
+    }
+
+    const state = crypto.randomBytes(24).toString('hex');
+    res.cookie('oauth_state', state, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 10 * 60 * 1000
+    });
+
+    const params = new URLSearchParams({
+        client_id: config.clientId,
+        redirect_uri: config.redirectUri,
+        response_type: 'code',
+        scope: config.scope,
+        state
+    });
+
+    if (provider === 'google') {
+        params.set('access_type', 'offline');
+        params.set('prompt', 'select_account');
+    }
+
+    return res.redirect(`${config.authUrl}?${params.toString()}`);
+};
+
+const oauthCallback = async (req, res) => {
+    const { provider } = req.params;
+    const { code, state, error: oauthErr } = req.query;
+    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3001';
+    const storedState = req.cookies?.oauth_state;
+
+    res.clearCookie('oauth_state');
+
+    if (oauthErr) {
+        return res.redirect(`${frontendUrl}/login?oauth_error=${encodeURIComponent(String(oauthErr))}`);
+    }
+
+    if (!code || !state || !storedState || state !== storedState) {
+        return res.redirect(`${frontendUrl}/login?oauth_error=${encodeURIComponent('Invalid OAuth state. Please try again.')}`);
+    }
+
+    const config = getOAuthConfig(provider, req);
+    if (!config || !config.clientId || !config.clientSecret) {
+        return res.redirect(`${frontendUrl}/login?oauth_error=${encodeURIComponent('OAuth provider not configured')}`);
+    }
+
+    try {
+        let email = '';
+        let name = '';
+        let avatar = '';
+        let oauthId = '';
+
+        if (provider === 'google') {
+            const tokenRes = await fetch(config.tokenUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({
+                    code: String(code),
+                    client_id: config.clientId,
+                    client_secret: config.clientSecret,
+                    redirect_uri: config.redirectUri,
+                    grant_type: 'authorization_code'
+                })
+            });
+            const tokenData = await tokenRes.json();
+            if (!tokenRes.ok || !tokenData.access_token) {
+                throw new Error(tokenData.error_description || 'Google token exchange failed');
+            }
+
+            const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+                headers: { Authorization: `Bearer ${tokenData.access_token}` }
+            });
+            const profile = await profileRes.json();
+            email = (profile.email || '').toLowerCase();
+            name = profile.name || email.split('@')[0];
+            avatar = profile.picture || '';
+            oauthId = String(profile.id || '');
+        } else if (provider === 'github') {
+            const tokenRes = await fetch(config.tokenUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json'
+                },
+                body: JSON.stringify({
+                    client_id: config.clientId,
+                    client_secret: config.clientSecret,
+                    code: String(code),
+                    redirect_uri: config.redirectUri
+                })
+            });
+            const tokenData = await tokenRes.json();
+            if (!tokenRes.ok || !tokenData.access_token) {
+                throw new Error(tokenData.error_description || 'GitHub token exchange failed');
+            }
+
+            const ghHeaders = {
+                Authorization: `Bearer ${tokenData.access_token}`,
+                'User-Agent': 'CoderHaveli-OAuth'
+            };
+            const profileRes = await fetch('https://api.github.com/user', { headers: ghHeaders });
+            const profile = await profileRes.json();
+
+            email = (profile.email || '').toLowerCase();
+            if (!email) {
+                const emailsRes = await fetch('https://api.github.com/user/emails', { headers: ghHeaders });
+                const emails = await emailsRes.json();
+                if (Array.isArray(emails)) {
+                    const primary = emails.find((e) => e.primary && e.verified) || emails.find((e) => e.verified) || emails[0];
+                    email = (primary?.email || '').toLowerCase();
+                }
+            }
+            name = profile.name || profile.login || email.split('@')[0];
+            avatar = profile.avatar_url || '';
+            oauthId = String(profile.id || '');
+        }
+
+        if (!email) {
+            throw new Error('Could not retrieve a verified email from provider');
+        }
+
+        const User = mongoose.model('User');
+        let user = await User.findOne({ email, isDeleted: false });
+
+        if (!user) {
+            const username = await generateUserName(name || email.split('@')[0]);
+            user = new User({
+                name,
+                email,
+                username,
+                role: 'user',
+                authProvider: provider,
+                oauthId,
+                isVerified: true,
+                ...(avatar ? { avatar } : {})
+            });
+            await user.save();
+        } else {
+            if (!user.isVerified) user.isVerified = true;
+            if (!user.oauthId && oauthId) user.oauthId = oauthId;
+            if (avatar && !user.avatar) user.avatar = avatar;
+        }
+
+        await issueAuthTokensAndSetCookie(res, user, true);
+        return res.redirect(`${frontendUrl}/oauth/callback?status=success`);
+    } catch (error) {
+        console.error('OAuth callback error:', error);
+        return res.redirect(`${frontendUrl}/login?oauth_error=${encodeURIComponent(error.message || 'OAuth login failed')}`);
+    }
+};
+
 module.exports = {
     register,
     verifyRegistrationOTP,
@@ -551,5 +761,7 @@ module.exports = {
     logout,
     refresh,
     forgetPassword,
-    resetPassword
+    resetPassword,
+    oauthRedirect,
+    oauthCallback
 };

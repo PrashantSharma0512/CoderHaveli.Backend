@@ -6,6 +6,10 @@ router.post('/login', authController.login);
 router.post('/logout', authController.logout);
 router.get('/refresh-token', authController.refresh);
 
+// OAuth 2.0 routes (Google, GitHub)
+router.get('/oauth/:provider', authController.oauthRedirect);
+router.get('/oauth/:provider/callback', authController.oauthCallback);
+
 // Registration with OTP verification routes
 router.post('/register', authController.register);
 router.post('/verify-registration-otp', authController.verifyRegistrationOTP);
