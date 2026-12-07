@@ -862,6 +862,7 @@ adminController.getCourseById = async (req, res) => {
         const course = await Course.findById(id)
             .populate('image', 'url name imageType')
             .populate('instructor', 'name email')
+            .populate('lessons.quiz', 'question options correctIndex explanation category difficulty tags')
             .lean();
 
         if (!course) {
@@ -873,6 +874,67 @@ adminController.getCourseById = async (req, res) => {
         return res.status(500).json({ success: false, message: error.message });
     }
 };
+
+async function resolveLessonQuizzes(lessons, category, userId) {
+    if (!Array.isArray(lessons)) return [];
+    const QuestionBank = mongoose.model('QuestionBank');
+
+    const resolvedLessons = [];
+    for (const lesson of lessons) {
+        const rawQuiz = Array.isArray(lesson.quiz) ? lesson.quiz : [];
+        const quizIds = [];
+
+        for (const item of rawQuiz) {
+            if (!item) continue;
+            if (typeof item === 'string' && mongoose.Types.ObjectId.isValid(item)) {
+                quizIds.push(new mongoose.Types.ObjectId(item));
+                continue;
+            }
+            if (typeof item === 'object') {
+                const existingId = item._id && mongoose.Types.ObjectId.isValid(String(item._id))
+                    ? new mongoose.Types.ObjectId(String(item._id))
+                    : null;
+
+                if (existingId && item.question && Array.isArray(item.options)) {
+                    await QuestionBank.findByIdAndUpdate(existingId, {
+                        $set: {
+                            question: String(item.question).trim(),
+                            options: item.options,
+                            correctIndex: Number(item.correctIndex) || 0,
+                            explanation: item.explanation || '',
+                            category: item.category || category || 'General',
+                            modifiedAt: new Date(),
+                        },
+                    });
+                    quizIds.push(existingId);
+                } else if (existingId) {
+                    quizIds.push(existingId);
+                } else if (item.question && Array.isArray(item.options) && item.options.length >= 2) {
+                    const qText = String(item.question).trim();
+                    let qb = await QuestionBank.findOne({ question: qText, isDeleted: false });
+                    if (!qb) {
+                        qb = await QuestionBank.create({
+                            legacyId: item.id || undefined,
+                            question: qText,
+                            options: item.options,
+                            correctIndex: Number(item.correctIndex) || 0,
+                            explanation: item.explanation || '',
+                            category: item.category || category || 'General',
+                            createdBy: userId || undefined,
+                        });
+                    }
+                    quizIds.push(qb._id);
+                }
+            }
+        }
+
+        resolvedLessons.push({
+            ...lesson,
+            quiz: quizIds,
+        });
+    }
+    return resolvedLessons;
+}
 
 adminController.createCourse = async (req, res) => {
     try {
@@ -908,6 +970,8 @@ adminController.createCourse = async (req, res) => {
             });
         }
 
+        const resolvedLessons = await resolveLessonQuizzes(lessons, category, req.user?._id);
+
         const isTextBased = courseFormat === 'text';
         const created = await Course.create({
             type: 'tutorial',
@@ -925,7 +989,7 @@ adminController.createCourse = async (req, res) => {
             whatYouWillLearn: Array.isArray(whatYouWillLearn) ? whatYouWillLearn : [],
             requirements: Array.isArray(requirements) ? requirements : [],
             courseIncludes: Array.isArray(courseIncludes) ? courseIncludes : [],
-            lessons: Array.isArray(lessons) ? lessons : [],
+            lessons: resolvedLessons,
             isDeleted: false,
         });
 
@@ -980,7 +1044,13 @@ adminController.updateCourse = async (req, res) => {
         if (Array.isArray(whatYouWillLearn)) updates.whatYouWillLearn = whatYouWillLearn;
         if (Array.isArray(requirements)) updates.requirements = requirements;
         if (Array.isArray(courseIncludes)) updates.courseIncludes = courseIncludes;
-        if (Array.isArray(lessons)) updates.lessons = lessons;
+        if (Array.isArray(lessons)) {
+            updates.lessons = await resolveLessonQuizzes(
+                lessons,
+                updates.category || existing.category,
+                req.user?._id
+            );
+        }
         if (typeof isDeleted === 'boolean') updates.isDeleted = isDeleted;
 
         if (imageUrl && String(imageUrl).trim()) {
@@ -1027,6 +1097,102 @@ adminController.deleteCourse = async (req, res) => {
 
         await invalidateCourseCaches();
         return res.status(200).json({ success: true, message: 'Course deleted successfully' });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// ==================== ADMIN QUESTION BANK MANAGEMENT ====================
+
+adminController.getQuestionBank = async (req, res) => {
+    try {
+        const QuestionBank = mongoose.model('QuestionBank');
+        const { search = '', category = '', difficulty = '' } = req.query;
+        const filter = { isDeleted: false };
+
+        if (category && category !== 'all') filter.category = category;
+        if (difficulty && difficulty !== 'all') filter.difficulty = difficulty;
+        if (search && String(search).trim()) {
+            const regex = new RegExp(String(search).trim(), 'i');
+            filter.$or = [{ question: regex }, { category: regex }, { tags: regex }];
+        }
+
+        const questions = await QuestionBank.find(filter)
+            .sort({ modifiedAt: -1, createdAt: -1 })
+            .lean();
+
+        return res.status(200).json({ success: true, data: questions });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+adminController.createQuestionBankItem = async (req, res) => {
+    try {
+        const QuestionBank = mongoose.model('QuestionBank');
+        const { question, options, correctIndex = 0, explanation = '', category = 'General', tags = [], difficulty = 'medium' } = req.body || {};
+
+        if (!question || !Array.isArray(options) || options.length < 2) {
+            return res.status(400).json({ success: false, message: 'Question and at least 2 options are required' });
+        }
+
+        const created = await QuestionBank.create({
+            question: String(question).trim(),
+            options,
+            correctIndex: Number(correctIndex) || 0,
+            explanation,
+            category: String(category || 'General').trim(),
+            tags: Array.isArray(tags) ? tags : [],
+            difficulty,
+            createdBy: req.user?._id,
+        });
+
+        return res.status(201).json({ success: true, message: 'Question added to Question Bank', data: created });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+adminController.updateQuestionBankItem = async (req, res) => {
+    try {
+        const QuestionBank = mongoose.model('QuestionBank');
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ success: false, message: 'Invalid question ID' });
+        }
+
+        const { question, options, correctIndex, explanation, category, tags, difficulty } = req.body || {};
+        const updates = { modifiedAt: new Date() };
+        if (question !== undefined) updates.question = String(question).trim();
+        if (Array.isArray(options)) updates.options = options;
+        if (correctIndex !== undefined) updates.correctIndex = Number(correctIndex);
+        if (explanation !== undefined) updates.explanation = explanation;
+        if (category !== undefined) updates.category = String(category).trim();
+        if (Array.isArray(tags)) updates.tags = tags;
+        if (difficulty !== undefined) updates.difficulty = difficulty;
+
+        const updated = await QuestionBank.findByIdAndUpdate(id, { $set: updates }, { new: true, runValidators: true });
+        if (!updated) return res.status(404).json({ success: false, message: 'Question not found' });
+
+        await invalidateCourseCaches();
+        return res.status(200).json({ success: true, message: 'Question updated', data: updated });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+adminController.deleteQuestionBankItem = async (req, res) => {
+    try {
+        const QuestionBank = mongoose.model('QuestionBank');
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ success: false, message: 'Invalid question ID' });
+        }
+
+        const deleted = await QuestionBank.findByIdAndUpdate(id, { $set: { isDeleted: true, modifiedAt: new Date() } }, { new: true });
+        if (!deleted) return res.status(404).json({ success: false, message: 'Question not found' });
+
+        return res.status(200).json({ success: true, message: 'Question removed from Question Bank' });
     } catch (error) {
         return res.status(500).json({ success: false, message: error.message });
     }

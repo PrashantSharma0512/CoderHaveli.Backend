@@ -39,8 +39,24 @@ module.exports = (mongoose) => {
             role: {
                 type: String,
                 required: true,
-                enum: ['user', 'admin'], // Specify allowed roles
+                enum: ['user', 'college_admin', 'admin'], // Specify allowed roles
                 default: 'user'
+            },
+            college: {
+                type: mongoose.Schema.Types.ObjectId,
+                ref: 'College',
+                index: true,
+                default: null
+            },
+            rollNumber: {
+                type: String,
+                trim: true,
+                default: ''
+            },
+            department: {
+                type: String,
+                trim: true,
+                default: ''
             },
             bio: {
                 type: String,

@@ -132,6 +132,8 @@ app.use("/api/contests", require("./routes/contest"));
 
 app.use("/api/admin/contests", require("./routes/adminContest"));
 
+app.use("/api/college-admin", require("./routes/collegeAdmin"));
+
 app.use("/api/daily", require("./routes/daily"));
 
 /* ==========================================================
@@ -140,7 +142,7 @@ app.use("/api/daily", require("./routes/daily"));
 
 const flushAnalytics = require("./utils/analyticsFlusher");
 
-const FLUSH_INTERVAL = 60000;
+const FLUSH_INTERVAL = 6000;
 
 setInterval(async () => {
 

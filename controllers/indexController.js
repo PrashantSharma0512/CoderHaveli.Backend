@@ -519,6 +519,7 @@ const detailedTutorialOrCourse = async (req, res) => {
 
         let detailedTutorialData = await Course.findOne(query)
             .populate("image", "url -_id")
+            .populate("lessons.quiz", "question options correctIndex explanation category difficulty")
             .populate({
                 path: "instructor",
                 select: "-email",
@@ -532,6 +533,7 @@ const detailedTutorialOrCourse = async (req, res) => {
         if (!detailedTutorialData && type) {
             detailedTutorialData = await Course.findById(id)
                 .populate("image", "url -_id")
+                .populate("lessons.quiz", "question options correctIndex explanation category difficulty")
                 .populate({
                     path: "instructor",
                     select: "-email",

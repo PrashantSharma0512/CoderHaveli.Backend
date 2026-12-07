@@ -66,6 +66,40 @@ module.exports = (mongoose) => {
             type: String,
             enum: ['queued', 'judging', 'completed', 'failed'],
             default: 'completed'
+        },
+        manualScore: {
+            type: Number,
+            default: null
+        },
+        isCheatingFlagged: {
+            type: Boolean,
+            default: false,
+            index: true
+        },
+        isDisqualified: {
+            type: Boolean,
+            default: false
+        },
+        gradingNote: {
+            type: String,
+            default: ''
+        },
+        gradedBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'User',
+            default: null
+        },
+        gradedAt: {
+            type: Date,
+            default: null
+        },
+        tabSwitchCount: {
+            type: Number,
+            default: 0
+        },
+        pasteCount: {
+            type: Number,
+            default: 0
         }
     }, {
         timestamps: true

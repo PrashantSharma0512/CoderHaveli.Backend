@@ -61,6 +61,23 @@ module.exports = (mongoose) => {
         disqualified: {
             type: Boolean,
             default: false
+        },
+        disqualificationReason: {
+            type: String,
+            default: null
+        },
+        manualAdjustment: {
+            type: Number,
+            default: 0
+        },
+        gradedBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'User',
+            default: null
+        },
+        gradedAt: {
+            type: Date,
+            default: null
         }
     }, {
         timestamps: true

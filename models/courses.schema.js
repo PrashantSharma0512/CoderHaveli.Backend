@@ -1,18 +1,4 @@
 module.exports = (mongoose) => {
-    const quizQuestionSchema = new mongoose.Schema(
-        {
-            id: { type: String, required: true },
-            question: { type: String, required: true },
-            options: {
-                type: [String],
-                required: true,
-                validate: [(v) => Array.isArray(v) && v.length >= 2, 'At least 2 options are required'],
-            },
-            correctIndex: { type: Number, required: true },
-            explanation: { type: String, default: '' },
-        },
-        { _id: false }
-    );
 
     const diagramNodeSchema = new mongoose.Schema(
         {
@@ -103,7 +89,7 @@ module.exports = (mongoose) => {
                 duration: String,
                 sections: { type: [textSectionSchema], default: [] },
                 diagrams: { type: [topicDiagramSchema], default: [] },
-                quiz: { type: [quizQuestionSchema], default: [] }
+                quiz: [{ type: mongoose.Schema.Types.ObjectId, ref: 'QuestionBank' }]
             }],
             createdAt: { type: Date, default: Date.now },
             modifiedAt: { type: Date, default: Date.now },

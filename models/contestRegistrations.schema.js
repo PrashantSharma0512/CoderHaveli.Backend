@@ -28,6 +28,16 @@ module.exports = (mongoose) => {
         disqualifiedAt: {
             type: Date,
             default: null
+        },
+        rollNumber: {
+            type: String,
+            trim: true,
+            default: ''
+        },
+        department: {
+            type: String,
+            trim: true,
+            default: ''
         }
     }, {
         timestamps: true

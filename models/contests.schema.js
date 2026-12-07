@@ -86,6 +86,16 @@ module.exports = (mongoose) => {
             trim: true,
             default: null
         },
+        college: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'College',
+            index: true,
+            default: null
+        },
+        allowedEmailDomains: {
+            type: [String],
+            default: []
+        },
         maxParticipants: {
             type: Number,
             default: 0 // 0 means unlimited
@@ -146,7 +156,7 @@ module.exports = (mongoose) => {
         },
         generatedBy: {
             type: String,
-            enum: ['user', 'admin', 'scheduler'],
+            enum: ['user', 'admin', 'college_admin', 'scheduler'],
             default: 'admin',
             index: true
         },

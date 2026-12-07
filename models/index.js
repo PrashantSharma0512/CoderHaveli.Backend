@@ -33,6 +33,8 @@ const coinTransactionSchema = require('./coinTransactions.schema');
 const coinConfigSchema = require('./coinConfigs.schema');
 const personalDailyProblemSchema = require('./personalDailyProblems.schema');
 const privacyPolicySchema = require('./privacyPolicies.schema');
+const questionBankSchema = require('./questionBanks.schema');
+const collegeSchema = require('./colleges.schema');
 
 module.exports = (mongoose) => {
     const User = userSchema(mongoose);
@@ -70,11 +72,15 @@ module.exports = (mongoose) => {
     const CoinConfig = coinConfigSchema(mongoose);
     const PersonalDailyProblem = personalDailyProblemSchema(mongoose);
     const PrivacyPolicy = privacyPolicySchema(mongoose);
+    const QuestionBank = questionBankSchema(mongoose);
+    const College = collegeSchema(mongoose);
 
     return {
         User,
         Image,
         Course,
+        QuestionBank,
+        College,
         Instructor,
         Code,
         TestCase,

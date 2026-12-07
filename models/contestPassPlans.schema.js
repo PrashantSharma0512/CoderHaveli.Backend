@@ -43,6 +43,12 @@ module.exports = (mongoose) => {
             type: Boolean,
             default: false
         },
+        planScope: {
+            type: String,
+            enum: ['individual', 'college'],
+            default: 'individual',
+            index: true
+        },
         description: {
             type: String,
             default: ''

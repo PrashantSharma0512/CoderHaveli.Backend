@@ -154,6 +154,7 @@ contestController.getContestById = async (req, res) => {
         const Contest = mongoose.model('Contest');
         const ContestRegistration = mongoose.model('ContestRegistration');
         const ContestScore = mongoose.model('ContestScore');
+        const User = mongoose.model('User');
         const { contestId } = req.params;
 
         if (!mongoose.Types.ObjectId.isValid(contestId)) {
@@ -290,8 +291,9 @@ contestController.registerForContest = async (req, res) => {
         const Contest = mongoose.model('Contest');
         const ContestRegistration = mongoose.model('ContestRegistration');
         const ContestScore = mongoose.model('ContestScore');
+        const User = mongoose.model('User');
         const { contestId } = req.params;
-        const { accessCode } = req.body;
+        const { accessCode, rollNumber, department } = req.body;
         const userId = req.user._id;
 
         if (!mongoose.Types.ObjectId.isValid(contestId)) {
@@ -328,6 +330,21 @@ contestController.registerForContest = async (req, res) => {
             }
         }
 
+        // Check college email domain restriction if configured
+        if (Array.isArray(contest.allowedEmailDomains) && contest.allowedEmailDomains.length > 0) {
+            const userEmail = (req.user.email || '').toLowerCase();
+            const emailDomain = userEmail.split('@')[1] || '';
+            const allowed = contest.allowedEmailDomains.some(
+                (domain) => domain && domain.toLowerCase().trim() === emailDomain
+            );
+            if (!allowed) {
+                return res.status(403).json({
+                    success: false,
+                    message: `This contest is restricted to students with email domains: ${contest.allowedEmailDomains.join(', ')}`
+                });
+            }
+        }
+
         // Check participant limit
         if (contest.maxParticipants > 0) {
             const count = await ContestRegistration.countDocuments({ contest: contest._id });
@@ -351,9 +368,22 @@ contestController.registerForContest = async (req, res) => {
             contest: contest._id,
             user: userId,
             registeredAt: now,
-            participationStatus: 'registered'
+            participationStatus: 'registered',
+            ...(rollNumber ? { rollNumber: String(rollNumber).trim() } : {}),
+            ...(department ? { department: String(department).trim() } : {})
         });
         await registration.save();
+
+        // Persist student rollNumber/department/college on user profile if provided
+        if (rollNumber || department || contest.college) {
+            const userUpdates = {};
+            if (rollNumber) userUpdates.rollNumber = String(rollNumber).trim();
+            if (department) userUpdates.department = String(department).trim();
+            if (contest.college && !req.user.college) userUpdates.college = contest.college;
+            if (Object.keys(userUpdates).length > 0) {
+                await User.findByIdAndUpdate(userId, { $set: userUpdates });
+            }
+        }
 
         // Initialize score record
         await ContestScore.findOneAndUpdate(
@@ -393,6 +423,7 @@ contestController.unregisterFromContest = async (req, res) => {
         const Contest = mongoose.model('Contest');
         const ContestRegistration = mongoose.model('ContestRegistration');
         const ContestScore = mongoose.model('ContestScore');
+        const User = mongoose.model('User');
         const { contestId } = req.params;
         const userId = req.user._id;
 

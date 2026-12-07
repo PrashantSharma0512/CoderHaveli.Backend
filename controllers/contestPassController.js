@@ -167,6 +167,7 @@ contestPassController.createOrder = async (req, res) => {
             currency: razorpayOrder.currency,
             purchaseId: purchase._id,
             key: process.env.RAZOR_PAY_KEY,
+            keyId: process.env.RAZOR_PAY_KEY,
             plan: {
                 id: plan._id,
                 name: plan.name,
@@ -176,7 +177,8 @@ contestPassController.createOrder = async (req, res) => {
         });
     } catch (error) {
         console.error('Error creating pass order:', error);
-        return res.status(500).json({ success: false, error: error.message });
+        const msg = error?.error?.description || error?.message || 'Failed to create payment order';
+        return res.status(500).json({ success: false, message: msg, error: msg });
     }
 };
 
@@ -188,6 +190,7 @@ contestPassController.verifyPayment = async (req, res) => {
     try {
         const ContestPassPurchase = mongoose.model('ContestPassPurchase');
         const ContestPassPlan = mongoose.model('ContestPassPlan');
+        const User = mongoose.model('User');
 
         const {
             razorpay_order_id,
@@ -246,6 +249,14 @@ contestPassController.verifyPayment = async (req, res) => {
         purchase.purchasedAt = now;
         purchase.expiresAt = expiresAt;
         await purchase.save();
+
+        // Grant college_admin access when a college-scoped plan is purchased
+        if (purchase.plan?.planScope === 'college') {
+            await User.updateOne(
+                { _id: purchase.user, role: 'user' },
+                { $set: { role: 'college_admin' } }
+            );
+        }
 
         const entitlement = await contestHostingService.getUserHostingEntitlement(purchase.user);
 

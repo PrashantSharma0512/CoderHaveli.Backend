@@ -26,4 +26,10 @@ router.post('/courses', Authenicated, adminController.createCourse);
 router.put('/courses/:id', Authenicated, adminController.updateCourse);
 router.delete('/courses/:id', Authenicated, adminController.deleteCourse);
 
+// Question Bank Management (Independent & Reusable Across Courses)
+router.get('/question-bank', Authenicated, adminController.getQuestionBank);
+router.post('/question-bank', Authenicated, adminController.createQuestionBankItem);
+router.put('/question-bank/:id', Authenicated, adminController.updateQuestionBankItem);
+router.delete('/question-bank/:id', Authenicated, adminController.deleteQuestionBankItem);
+
 module.exports = router
