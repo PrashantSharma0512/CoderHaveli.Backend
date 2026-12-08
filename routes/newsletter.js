@@ -25,6 +25,7 @@ router.get("/history", newsletterController.history);
 router.get("/news", newsletterController.getNews);
 router.get("/topics", newsletterController.getTopics);
 router.post("/subscribe-by-email", newsletterController.subscribeByEmail);
+router.post("/unsubscribe-by-email", newsletterController.unsubscribeByEmail);
 
 // Authenticated endpoints
 router.post("/subscribe", Authenticated, newsletterController.subscribe);

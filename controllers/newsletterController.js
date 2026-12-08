@@ -344,9 +344,57 @@ async function subscribeByEmail(req, res) {
     }
 }
 
+/**
+ * POST /api/newsletter/unsubscribe-by-email
+ * Public endpoint for users clicking an email unsubscribe link or visiting /unsubscribe.
+ */
+async function unsubscribeByEmail(req, res) {
+    try {
+        const rawEmail = String(req.body?.email || "").trim().toLowerCase();
+        if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid email address."
+            });
+        }
+
+        const User = mongoose.model("User");
+        const user = await User.findOne({ email: rawEmail, isDeleted: false });
+
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: "No account found with this email address."
+            });
+        }
+
+        const alreadyUnsubscribed = !user.news_subscribe;
+        if (!alreadyUnsubscribed) {
+            user.news_subscribe = false;
+            user.modifiedAt = new Date();
+            await user.save();
+        }
+
+        return res.status(200).json({
+            success: true,
+            alreadyUnsubscribed,
+            message: alreadyUnsubscribed
+                ? "You are already unsubscribed from the CoderHaveli newsletter."
+                : "You have been successfully unsubscribed from the CoderHaveli newsletter."
+        });
+    } catch (error) {
+        log.error("Unsubscribe by email error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to process unsubscribe request"
+        });
+    }
+}
+
 module.exports = {
     subscribe,
     subscribeByEmail,
+    unsubscribeByEmail,
     unsubscribe,
     getStatus,
     latest,
