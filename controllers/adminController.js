@@ -1198,4 +1198,123 @@ adminController.deleteQuestionBankItem = async (req, res) => {
     }
 };
 
+// ==========================================================
+// Super Admin: College Admin Management
+// ==========================================================
+
+adminController.getCollegeAdmins = async (req, res) => {
+    try {
+        const User = mongoose.model('User');
+        const College = mongoose.model('College');
+
+        const [collegeAdmins, colleges] = await Promise.all([
+            User.find({ role: 'college_admin', isDeleted: false })
+                .select('name email username phone college department isVerified createdAt')
+                .populate('college', 'name code city emailDomains')
+                .sort({ createdAt: -1 })
+                .lean(),
+            College.find({ isActive: { $ne: false } })
+                .select('name code city emailDomains createdAt')
+                .sort({ createdAt: -1 })
+                .lean()
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            data: { collegeAdmins, colleges }
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+adminController.createCollegeAdmin = async (req, res) => {
+    try {
+        const College = mongoose.model('College');
+        const { createOrAssignCollegeRoleUser } = require('../utils/userCreation');
+        const {
+            name,
+            email,
+            password,
+            phone,
+            collegeId,
+            collegeName,
+            collegeCode,
+            city = '',
+            emailDomains = []
+        } = req.body || {};
+
+        let resolvedCollegeId = null;
+        if (collegeId) {
+            if (!mongoose.Types.ObjectId.isValid(collegeId)) {
+                return res.status(400).json({ success: false, message: 'Invalid collegeId' });
+            }
+            const college = await College.findById(collegeId);
+            if (!college) {
+                return res.status(404).json({ success: false, message: 'College not found' });
+            }
+            resolvedCollegeId = college._id;
+        } else if (collegeName && collegeCode) {
+            const normalizedCode = String(collegeCode).trim().toUpperCase();
+            let college = await College.findOne({ code: normalizedCode });
+            if (!college) {
+                college = await College.create({
+                    name: String(collegeName).trim(),
+                    code: normalizedCode,
+                    city: String(city).trim(),
+                    emailDomains: Array.isArray(emailDomains) ? emailDomains : [],
+                    createdBy: req.user?._id
+                });
+            }
+            resolvedCollegeId = college._id;
+        }
+
+        const { user, created } = await createOrAssignCollegeRoleUser({
+            email,
+            name,
+            password,
+            phone,
+            role: 'college_admin',
+            collegeId: resolvedCollegeId,
+            allowPromoteFromRoles: ['user', 'teacher']
+        });
+
+        return res.status(created ? 201 : 200).json({
+            success: true,
+            message: created ? 'College Admin created successfully' : 'Existing user promoted to College Admin',
+            data: user
+        });
+    } catch (error) {
+        return res.status(error.status || 500).json({ success: false, message: error.message });
+    }
+};
+
+adminController.removeCollegeAdmin = async (req, res) => {
+    try {
+        const User = mongoose.model('User');
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ success: false, message: 'Invalid user ID' });
+        }
+
+        const updated = await User.findOneAndUpdate(
+            { _id: id, role: 'college_admin', isDeleted: false },
+            { $set: { role: 'user', college: null, modifiedAt: new Date() } },
+            { new: true }
+        ).select('name email role college');
+
+        if (!updated) {
+            return res.status(404).json({ success: false, message: 'College Admin not found' });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'College Admin role removed',
+            data: updated
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
 module.exports = adminController;

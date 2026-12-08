@@ -97,10 +97,10 @@ collegeAdminController.getOverview = async (req, res) => {
         const ContestSubmission = mongoose.model('ContestSubmission');
         const ContestScore = mongoose.model('ContestScore');
 
-        if (req.user.role === 'college_admin' && !req.user.college) {
+        if ((req.user.role === 'college_admin' || req.user.role === 'teacher') && !req.user.college) {
             return res.status(200).json({
                 success: true,
-                needsCollegeSetup: true,
+                needsCollegeSetup: req.user.role === 'college_admin',
                 data: {
                     college: null,
                     participantLimit: await getActiveCollegeParticipantLimit(req.user._id, req.user.role),
@@ -591,6 +591,121 @@ collegeAdminController.gradeSubmission = async (req, res) => {
         });
     } catch (error) {
         return res.status(error.status || 500).json({ success: false, message: error.message });
+    }
+};
+
+/**
+ * GET /api/college-admin/teachers
+ * Lists all teachers belonging to the college admin's college (or all/filtered for Super Admin).
+ */
+collegeAdminController.getTeachers = async (req, res) => {
+    try {
+        const User = mongoose.model('User');
+        const filter = { role: 'teacher', isDeleted: false };
+
+        if (req.user.role !== 'admin') {
+            if (!req.user.college) {
+                return res.status(400).json({ success: false, message: 'Please setup your college profile first' });
+            }
+            filter.college = req.user.college;
+        } else if (req.query.collegeId && mongoose.Types.ObjectId.isValid(req.query.collegeId)) {
+            filter.college = req.query.collegeId;
+        }
+
+        const teachers = await User.find(filter)
+            .select('name email username phone department college isVerified createdAt')
+            .populate('college', 'name code')
+            .sort({ createdAt: -1 })
+            .lean();
+
+        return res.status(200).json({ success: true, data: teachers });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+/**
+ * POST /api/college-admin/teachers
+ * College Admin (or Super Admin) creates a new teacher or promotes an existing user to teacher for their college.
+ */
+collegeAdminController.createTeacher = async (req, res) => {
+    try {
+        const { createOrAssignCollegeRoleUser } = require('../utils/userCreation');
+        const { name, email, password, phone, department = '', collegeId } = req.body || {};
+
+        let targetCollegeId = req.user.college;
+        if (req.user.role === 'admin' && collegeId) {
+            if (!mongoose.Types.ObjectId.isValid(collegeId)) {
+                return res.status(400).json({ success: false, message: 'Invalid collegeId' });
+            }
+            targetCollegeId = new mongoose.Types.ObjectId(collegeId);
+        }
+
+        if (!targetCollegeId) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please setup/link your college before adding teachers'
+            });
+        }
+
+        const { user, created } = await createOrAssignCollegeRoleUser({
+            email,
+            name,
+            password,
+            phone,
+            department,
+            role: 'teacher',
+            collegeId: targetCollegeId,
+            allowPromoteFromRoles: ['user']
+        });
+
+        return res.status(created ? 201 : 200).json({
+            success: true,
+            message: created ? 'Teacher created successfully' : 'Existing user assigned as Teacher',
+            data: user
+        });
+    } catch (error) {
+        return res.status(error.status || 500).json({ success: false, message: error.message });
+    }
+};
+
+/**
+ * DELETE /api/college-admin/teachers/:teacherId
+ * Removes the teacher role from a user within the college admin's college.
+ */
+collegeAdminController.removeTeacher = async (req, res) => {
+    try {
+        const User = mongoose.model('User');
+        const { teacherId } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(teacherId)) {
+            return res.status(400).json({ success: false, message: 'Invalid teacher ID' });
+        }
+
+        const filter = { _id: teacherId, role: 'teacher', isDeleted: false };
+        if (req.user.role !== 'admin') {
+            if (!req.user.college) {
+                return res.status(403).json({ success: false, message: 'Forbidden: College not linked' });
+            }
+            filter.college = req.user.college;
+        }
+
+        const updated = await User.findOneAndUpdate(
+            filter,
+            { $set: { role: 'user', college: null, modifiedAt: new Date() } },
+            { new: true }
+        ).select('name email role college');
+
+        if (!updated) {
+            return res.status(404).json({ success: false, message: 'Teacher not found in your college' });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Teacher removed successfully',
+            data: updated
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
     }
 };
 

@@ -500,9 +500,15 @@ const getCategoryData = async (req, res) => {
     }
 }
 
+const isObjectIdLike = (val) =>
+    val instanceof mongoose.Types.ObjectId ||
+    Boolean(val && val._bsontype === 'ObjectId') ||
+    (typeof val === 'string' && mongoose.Types.ObjectId.isValid(val));
+
 const detailedTutorialOrCourse = async (req, res) => {
     try {
         const Course = mongoose.model('Course');
+        const QuestionBank = mongoose.model('QuestionBank');
         const { id, type } = req.query;
 
         if (!id) {
@@ -512,28 +518,9 @@ const detailedTutorialOrCourse = async (req, res) => {
             return res.status(400).json({ message: "Invalid id format" });
         }
 
-        let query = { _id: new mongoose.Types.ObjectId(id) };
-        if (type) {
-            query.type = type;
-        }
-
-        let detailedTutorialData = await Course.findOne(query)
-            .populate("image", "url -_id")
-            .populate("lessons.quiz", "question options correctIndex explanation category difficulty")
-            .populate({
-                path: "instructor",
-                select: "-email",
-                populate: {
-                    path: "image",
-                    select: "url -_id"
-                }
-            });
-
-        // Fallback: If not found with type, search by ID alone
-        if (!detailedTutorialData && type) {
-            detailedTutorialData = await Course.findById(id)
+        const fetchCourse = (filter) =>
+            Course.findOne(filter)
                 .populate("image", "url -_id")
-                .populate("lessons.quiz", "question options correctIndex explanation category difficulty")
                 .populate({
                     path: "instructor",
                     select: "-email",
@@ -541,11 +528,64 @@ const detailedTutorialOrCourse = async (req, res) => {
                         path: "image",
                         select: "url -_id"
                     }
-                });
+                })
+                .lean();
+
+        const query = { _id: new mongoose.Types.ObjectId(id) };
+        if (type) {
+            query.type = type;
+        }
+
+        let detailedTutorialData = await fetchCourse(query);
+
+        // Fallback: If not found with type, search by ID alone
+        if (!detailedTutorialData && type) {
+            detailedTutorialData = await fetchCourse({ _id: new mongoose.Types.ObjectId(id) });
         }
 
         if (!detailedTutorialData) {
             return res.status(404).json({ message: "Course or tutorial not found" });
+        }
+
+        if (Array.isArray(detailedTutorialData.lessons)) {
+            const quizObjectIds = [];
+            const seenIds = new Set();
+
+            for (const lesson of detailedTutorialData.lessons) {
+                if (!Array.isArray(lesson?.quiz)) continue;
+                for (const item of lesson.quiz) {
+                    if (isObjectIdLike(item)) {
+                        const strId = String(item);
+                        if (!seenIds.has(strId)) {
+                            seenIds.add(strId);
+                            quizObjectIds.push(new mongoose.Types.ObjectId(strId));
+                        }
+                    }
+                }
+            }
+
+            let questionMap = new Map();
+            if (quizObjectIds.length > 0) {
+                const questions = await QuestionBank.find({ _id: { $in: quizObjectIds } })
+                    .select("question options correctIndex explanation category difficulty")
+                    .lean();
+                questionMap = new Map(questions.map((q) => [String(q._id), q]));
+            }
+
+            for (const lesson of detailedTutorialData.lessons) {
+                if (!Array.isArray(lesson?.quiz)) continue;
+                lesson.quiz = lesson.quiz
+                    .map((item) => {
+                        if (isObjectIdLike(item)) {
+                            return questionMap.get(String(item)) || null;
+                        }
+                        if (item && typeof item === 'object' && item.question) {
+                            return item;
+                        }
+                        return null;
+                    })
+                    .filter(Boolean);
+            }
         }
 
         res.json(detailedTutorialData);

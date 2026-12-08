@@ -32,4 +32,9 @@ router.post('/question-bank', Authenicated, adminController.createQuestionBankIt
 router.put('/question-bank/:id', Authenicated, adminController.updateQuestionBankItem);
 router.delete('/question-bank/:id', Authenicated, adminController.deleteQuestionBankItem);
 
+// Super Admin: College Admin Management
+router.get('/college-admins', Authenicated, adminController.getCollegeAdmins);
+router.post('/college-admins', Authenicated, adminController.createCollegeAdmin);
+router.delete('/college-admins/:id', Authenicated, adminController.removeCollegeAdmin);
+
 module.exports = router

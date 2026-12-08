@@ -271,7 +271,7 @@ const run = async (req, res) => {
             headers: {
                 'Content-Type': 'application/json',
             },
-            timeout: 25000, // 25 seconds timeout (Render free tier has 90s limit)
+            timeout: 40000, // 40 seconds timeout (Render free tier has 90s limit)
         };
         const executableCode = codeDriver.wrap(code, lang);
         const response = await axios.post(
@@ -339,7 +339,7 @@ const submit = async (req, res) => {
         const Code = mongoose.model('Code');
 
         // Get test cases
-        const testcases = await Testcase.find({ quesId }, { input: 1, output: 1 });
+        const testcases = await Testcase.find({ quesId }, { input: 1, output: 1 }).lean();
         if (!testcases?.length) {
             return res.status(400).json({ error: 'No test cases found for this question' });
         }
@@ -348,7 +348,7 @@ const submit = async (req, res) => {
         const compilerUrl = process.env.COMPILER;
         const config = {
             headers: { 'Content-Type': 'application/json' },
-            timeout: 30000,
+            timeout: 60000,
         };
 
         const executableCode = codeDriver.wrap(code, lang);
@@ -724,6 +724,8 @@ const addQuestion = async (req, res) => {
         }));
         const constraintsList = Array.isArray(constraints) ? constraints : (constraints ? [constraints] : []);
         const hintsList = Array.isArray(hints) ? hints : (hints ? [hints] : []);
+        const { migrateHtmlAssetsToCloudinary } = require('../utils/Upload');
+        const cleanedQuesDesc = await migrateHtmlAssetsToCloudinary(quesDesc);
 
         await ProblemList.findOneAndUpdate(
             { quesId: quesId },
@@ -731,7 +733,7 @@ const addQuestion = async (req, res) => {
                 $set: {
                     quesId: quesId,
                     quesName: quesName,
-                    quesDesc: quesDesc,
+                    quesDesc: cleanedQuesDesc,
                     languages: languages,
                     difficulty: difficulty,
                     tags: tags,

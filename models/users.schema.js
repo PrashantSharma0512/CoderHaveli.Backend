@@ -39,7 +39,7 @@ module.exports = (mongoose) => {
             role: {
                 type: String,
                 required: true,
-                enum: ['user', 'college_admin', 'admin'], // Specify allowed roles
+                enum: ['user', 'teacher', 'college_admin', 'admin'], // 'admin' = Super Admin
                 default: 'user'
             },
             college: {
