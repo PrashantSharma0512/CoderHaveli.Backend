@@ -17,9 +17,7 @@ module.exports = (mongoose) => {
                 }
             },
             phone: {
-                type: Number,
-                unique: true,
-                sparse: true
+                type: Number
             },
             password: {
                 type: String,
@@ -143,6 +141,11 @@ module.exports = (mongoose) => {
         haveliCoins: -1,
         createdAt: 1
     });
+
+    schema.index(
+        { phone: 1 },
+        { unique: true, partialFilterExpression: { phone: { $type: 'number' } } }
+    );
 
     return mongoose.model('User', schema);
 };

@@ -63,11 +63,24 @@ const updateProfile = async (req, res) => {
             });
         }
 
+        const parsedPhone =
+            phone !== undefined && phone !== null && String(phone).trim() !== ''
+                ? Number(phone)
+                : undefined;
+
+        if (parsedPhone !== undefined && Number.isNaN(parsedPhone)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Invalid phone number format',
+                code: 'INVALID_PHONE'
+            });
+        }
+
         const updateData = {
             ...(name && { name }),
-            ...(bio && { bio }),
-            ...(phone && { phone }),
-            updatedAt: new Date()
+            ...(bio !== undefined && { bio }),
+            ...(parsedPhone !== undefined && { phone: parsedPhone }),
+            modifiedAt: new Date()
         };
 
 
@@ -131,6 +144,14 @@ const updateProfile = async (req, res) => {
 
     } catch (error) {
         console.error('Profile update error:', error.message);
+
+        if (error.code === 11000 && error.keyPattern?.phone) {
+            return res.status(409).json({
+                success: false,
+                error: 'Phone number is already registered with another account',
+                code: 'DUPLICATE_PHONE'
+            });
+        }
 
         // Handle specific error types
         if (error.name === 'ValidationError') {
