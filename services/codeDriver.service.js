@@ -84,8 +84,12 @@ codeDriver.extractFunctionName = function (code, language) {
             }
         }
     } else if (lang === 'java') {
-        const m = [...code.matchAll(/(?:public|protected|private)\s+(?:static\s+)?[\w<>[\]\s]+\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\([^)]*\)\s*\{/g)];
-        for (const item of m) {
+        const publicMatches = [...code.matchAll(/public\s+(?:static\s+)?[\w<>[\]\s]+\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\([^)]*\)\s*\{/g)];
+        for (const item of publicMatches) {
+            if (!skipNames.has(item[1])) return item[1];
+        }
+        const anyMatches = [...code.matchAll(/(?:public|protected|private)\s+(?:static\s+)?[\w<>[\]\s]+\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\([^)]*\)\s*\{/g)];
+        for (const item of anyMatches) {
             if (!skipNames.has(item[1])) return item[1];
         }
     } else if (lang === 'cpp' || lang === 'c++' || lang === 'c') {
@@ -545,10 +549,27 @@ public class Main {
         Object instance = clazz.getDeclaredConstructor().newInstance();
         java.lang.reflect.Method[] methods = clazz.getDeclaredMethods();
         java.lang.reflect.Method targetMethod = null;
+        int argCount = rawTokens.size();
         for (java.lang.reflect.Method m : methods) {
-            if (java.lang.reflect.Modifier.isPublic(m.getModifiers()) && m.getName().equals("${fnName}")) {
+            if (java.lang.reflect.Modifier.isPublic(m.getModifiers()) && m.getName().equals("${fnName}") && m.getParameterCount() == argCount) {
                 targetMethod = m;
                 break;
+            }
+        }
+        if (targetMethod == null) {
+            for (java.lang.reflect.Method m : methods) {
+                if (java.lang.reflect.Modifier.isPublic(m.getModifiers()) && !m.getName().startsWith("$") && m.getParameterCount() == argCount) {
+                    targetMethod = m;
+                    break;
+                }
+            }
+        }
+        if (targetMethod == null) {
+            for (java.lang.reflect.Method m : methods) {
+                if (java.lang.reflect.Modifier.isPublic(m.getModifiers()) && m.getName().equals("${fnName}")) {
+                    targetMethod = m;
+                    break;
+                }
             }
         }
         if (targetMethod == null) {
@@ -1281,6 +1302,267 @@ codeDriver.wrap = function (code, language) {
     }
 
     return code;
+};
+
+function buildJsBatchHarness(userCode, fnName) {
+    const single = buildJsHarness(userCode, fnName);
+    const marker = '        const rawInput = fs.readFileSync(0, \'utf-8\');';
+    const idx = single.indexOf(marker);
+    if (idx === -1) return null;
+
+    const endMarker = '    } catch (err) {';
+    const endIdx = single.indexOf(endMarker, idx);
+    if (endIdx === -1) return null;
+
+    const batchLoop = `        const rawLines = fs.readFileSync(0, 'utf-8').split(/\\r?\\n/).filter(Boolean);
+        let targetFn = null;
+        if (typeof Solution !== 'undefined') {
+            try {
+                const sol = new Solution();
+                const proto = Object.getOwnPropertyNames(Object.getPrototypeOf(sol));
+                const method = proto.find(m => m !== 'constructor' && typeof sol[m] === 'function');
+                if (method) targetFn = sol[method].bind(sol);
+            } catch (e) {
+                if (typeof Solution === 'function') targetFn = Solution;
+            }
+        }
+        if (!targetFn && typeof ${fnName} === 'function') targetFn = ${fnName};
+        if (!targetFn) {
+            const fns = Object.keys(global).filter(k => typeof global[k] === 'function' && !['setTimeout', 'setInterval', 'setImmediate', 'TreeNode', 'ListNode'].includes(k));
+            if (fns.length > 0) targetFn = global[fns[0]];
+        }
+        if (!targetFn) {
+            console.error("Executable function not found.");
+            process.exit(1);
+        }
+
+        const isTreeCode = /\\bTreeNode\\b|\\.left\\b|\\.right\\b/.test(__USER_CODE__);
+        const isListCode = /\\bListNode\\b|\\.next\\b/.test(__USER_CODE__);
+        const treeParamNames = new Set(['root', 'p', 'q', 'subRoot', 't1', 't2', 'tree', 'node', 'arg0']);
+        const listParamNames = new Set(['head', 'l1', 'l2', 'list1', 'list2', 'headA', 'headB', 'arg0']);
+        const formatOut = (val) => {
+            if (val instanceof TreeNode) return JSON.stringify(__chSerializeTree(val));
+            if (val instanceof ListNode) return JSON.stringify(__chSerializeList(val));
+            if (typeof val === 'boolean') return val ? 'true' : 'false';
+            return JSON.stringify(val);
+        };
+
+        for (let i = 0; i < rawLines.length; i++) {
+            const t0 = process.hrtime.bigint();
+            try {
+                const caseInput = Buffer.from(rawLines[i], 'base64').toString('utf-8');
+                const parsedArgs = __chParseInput(caseInput);
+                const args = parsedArgs.map((item, idx) => {
+                    if (Array.isArray(item.value)) {
+                        if (isTreeCode && (treeParamNames.has(item.name) || idx === 0)) return __chBuildTree(item.value);
+                        if (isListCode && (listParamNames.has(item.name) || idx === 0)) return __chBuildList(item.value);
+                    }
+                    return item.value;
+                });
+                const result = targetFn(...args);
+                const outVal = result !== undefined ? formatOut(result) : (args.length > 0 ? formatOut(args[0]) : '');
+                const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+                console.log('__CH_RES__:' + JSON.stringify({ i, ok: true, out: outVal, ms, err: null }));
+            } catch (caseErr) {
+                const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+                console.log('__CH_RES__:' + JSON.stringify({ i, ok: false, out: '', ms, err: caseErr?.message || String(caseErr) }));
+            }
+        }
+`;
+
+    return single.slice(0, idx) + batchLoop + single.slice(endIdx);
+}
+
+function buildPythonBatchHarness(userCode, fnName) {
+    const single = buildPythonHarness(userCode, fnName);
+    const marker = '        raw_in = sys.stdin.read()';
+    const idx = single.indexOf(marker);
+    if (idx === -1) return null;
+
+    const endMarker = '    except Exception as e:';
+    const endIdx = single.indexOf(endMarker, idx);
+    if (endIdx === -1) return null;
+
+    const batchLoop = `        import base64, time
+        raw_lines = [l for l in sys.stdin.read().splitlines() if l.strip()]
+        target_fn = None
+        if 'Solution' in globals() and isinstance(Solution, type):
+            sol = Solution()
+            methods = [m for m in dir(sol) if not m.startswith('_') and callable(getattr(sol, m))]
+            if '${fnName}' in methods:
+                target_fn = getattr(sol, '${fnName}')
+            elif methods:
+                target_fn = getattr(sol, methods[0])
+        if not target_fn and '${fnName}' in globals() and callable(globals()['${fnName}']):
+            target_fn = globals()['${fnName}']
+        if not target_fn:
+            skip = {'TreeNode', 'ListNode', 'Solution', 'defaultdict', 'deque', 'Counter', 'lru_cache', 'cache'}
+            user_funcs = [v for k, v in globals().items() if not k.startswith('_') and callable(v) and k not in skip]
+            if user_funcs:
+                target_fn = user_funcs[0]
+        if not target_fn:
+            sys.stderr.write("No executable function found\\n")
+            sys.exit(1)
+
+        sig_params = []
+        try:
+            sig_params = list(inspect.signature(target_fn).parameters.values())
+        except Exception:
+            pass
+        is_tree_code = bool(re.search(r'\\bTreeNode\\b|\\.left\\b|\\.right\\b', __USER_CODE__))
+        is_list_code = bool(re.search(r'\\bListNode\\b|\\.next\\b', __USER_CODE__))
+        tree_names = {'root', 'p', 'q', 'subRoot', 't1', 't2', 'tree', 'node', 'arg0'}
+        list_names = {'head', 'l1', 'l2', 'list1', 'list2', 'headA', 'headB', 'arg0'}
+
+        for case_i, b64_line in enumerate(raw_lines):
+            t0 = time.perf_counter()
+            try:
+                case_in = base64.b64decode(b64_line).decode('utf-8')
+                parsed_args = __ch_parse_input(case_in)
+                final_args = []
+                for idx, (arg_name, arg_val) in enumerate(parsed_args):
+                    param = sig_params[idx] if idx < len(sig_params) else None
+                    ann_str = str(param.annotation) if param and param.annotation is not inspect.Parameter.empty else ''
+                    p_name = param.name if param else arg_name
+                    if isinstance(arg_val, list):
+                        if 'TreeNode' in ann_str or (is_tree_code and (p_name in tree_names or idx == 0)):
+                            arg_val = __ch_build_tree(arg_val)
+                        elif 'ListNode' in ann_str or (is_list_code and (p_name in list_names or idx == 0)):
+                            arg_val = __ch_build_list(arg_val)
+                    final_args.append(arg_val)
+                res = target_fn(*final_args)
+                out_str = __ch_serialize_output(res) if res is not None else (__ch_serialize_output(final_args[0]) if len(final_args) > 0 else "")
+                ms = (time.perf_counter() - t0) * 1000.0
+                print('__CH_RES__:' + json.dumps({'i': case_i, 'ok': True, 'out': out_str, 'ms': ms, 'err': None}, separators=(',', ':')))
+            except Exception as case_err:
+                ms = (time.perf_counter() - t0) * 1000.0
+                print('__CH_RES__:' + json.dumps({'i': case_i, 'ok': False, 'out': '', 'ms': ms, 'err': str(case_err)}, separators=(',', ':')))
+`;
+
+    return single.slice(0, idx) + batchLoop + single.slice(endIdx);
+}
+
+function buildJavaBatchHarness(userCode, fnName) {
+    const single = buildJavaHarness(userCode, fnName);
+    const startMarker = '        java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));';
+    const endMarker = '    private static java.util.List<String> extractTokens(String input) {';
+    const startIdx = single.indexOf(startMarker);
+    const endIdx = single.indexOf(endMarker);
+    if (startIdx === -1 || endIdx === -1) return null;
+
+    const batchMain = `        java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));
+        java.util.List<String> encodedCases = new java.util.ArrayList<>();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            if (!line.trim().isEmpty()) encodedCases.add(line.trim());
+        }
+        Class<?> clazz = Class.forName("Solution");
+        java.lang.reflect.Method[] methods = clazz.getDeclaredMethods();
+        java.io.PrintStream origOut = System.out;
+
+        for (int caseIdx = 0; caseIdx < encodedCases.size(); caseIdx++) {
+            long t0 = System.nanoTime();
+            try {
+                String input = new String(java.util.Base64.getDecoder().decode(encodedCases.get(caseIdx)), java.nio.charset.StandardCharsets.UTF_8).trim();
+                java.util.List<String> rawTokens = extractTokens(input);
+                int argCount = rawTokens.size();
+                java.lang.reflect.Method targetMethod = null;
+                for (java.lang.reflect.Method m : methods) {
+                    if (java.lang.reflect.Modifier.isPublic(m.getModifiers()) && m.getName().equals("${fnName}") && m.getParameterCount() == argCount) {
+                        targetMethod = m; break;
+                    }
+                }
+                if (targetMethod == null) {
+                    for (java.lang.reflect.Method m : methods) {
+                        if (java.lang.reflect.Modifier.isPublic(m.getModifiers()) && !m.getName().startsWith("$") && m.getParameterCount() == argCount) {
+                            targetMethod = m; break;
+                        }
+                    }
+                }
+                if (targetMethod == null) {
+                    for (java.lang.reflect.Method m : methods) {
+                        if (java.lang.reflect.Modifier.isPublic(m.getModifiers()) && m.getName().equals("${fnName}")) {
+                            targetMethod = m; break;
+                        }
+                    }
+                }
+                if (targetMethod == null) {
+                    for (java.lang.reflect.Method m : methods) {
+                        if (java.lang.reflect.Modifier.isPublic(m.getModifiers()) && !m.getName().startsWith("$")) {
+                            targetMethod = m; break;
+                        }
+                    }
+                }
+                if (targetMethod == null) throw new RuntimeException("No public method found in Solution class");
+
+                Object instance = clazz.getDeclaredConstructor().newInstance();
+                Class<?>[] paramTypes = targetMethod.getParameterTypes();
+                java.lang.reflect.Type[] genericTypes = targetMethod.getGenericParameterTypes();
+                Object[] invokeArgs = new Object[paramTypes.length];
+                for (int i = 0; i < paramTypes.length; i++) {
+                    String token = i < rawTokens.size() ? rawTokens.get(i) : "";
+                    invokeArgs[i] = convertToken(token, paramTypes[i], genericTypes[i]);
+                }
+
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                System.setOut(new java.io.PrintStream(baos, true, java.nio.charset.StandardCharsets.UTF_8));
+                Object result = targetMethod.invoke(instance, invokeArgs);
+                if (result != null) {
+                    printResult(result);
+                } else if (targetMethod.getReturnType() == void.class && invokeArgs.length > 0) {
+                    printResult(invokeArgs[0]);
+                } else if (targetMethod.getReturnType() == TreeNode.class || targetMethod.getReturnType() == ListNode.class) {
+                    System.out.println("[]");
+                } else {
+                    System.out.println("null");
+                }
+                System.setOut(origOut);
+                String outStr = baos.toString(java.nio.charset.StandardCharsets.UTF_8).trim();
+                double ms = (System.nanoTime() - t0) / 1_000_000.0;
+                origOut.println("__CH_RES__:{\\"i\\":" + caseIdx + ",\\"ok\\":true,\\"out\\":\\"" + escapeJsonStr(outStr) + "\\",\\"ms\\":" + ms + ",\\"err\\":null}");
+            } catch (Throwable ex) {
+                System.setOut(origOut);
+                Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                double ms = (System.nanoTime() - t0) / 1_000_000.0;
+                String msg = cause.getMessage() != null ? cause.getMessage() : cause.toString();
+                origOut.println("__CH_RES__:{\\"i\\":" + caseIdx + ",\\"ok\\":false,\\"out\\":\\"\\",\\"ms\\":" + ms + ",\\"err\\":\\"" + escapeJsonStr(msg) + "\\"}");
+            }
+        }
+    }
+
+    private static String escapeJsonStr(String s) {
+        if (s == null) return "";
+        return s.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"").replace("\\n", "\\\\n").replace("\\r", "\\\\r").replace("\\t", "\\\\t");
+    }
+
+`;
+
+    return single.slice(0, startIdx) + batchMain + single.slice(endIdx);
+}
+
+/**
+ * Wraps user code in a single-process batch harness (JS, Python, Java) when supported.
+ * Returns null if the code already has a custom main() or language doesn't use batch harness.
+ */
+codeDriver.wrapBatch = function (code, language) {
+    if (!codeDriver.needsDriver(code, language)) {
+        return null;
+    }
+
+    const lang = (language || '').toLowerCase().trim();
+    const fnName = codeDriver.extractFunctionName(code, lang);
+
+    if (lang === 'javascript' || lang === 'js') {
+        return buildJsBatchHarness(code, fnName);
+    }
+    if (lang === 'python' || lang === 'py') {
+        return buildPythonBatchHarness(code, fnName);
+    }
+    if (lang === 'java') {
+        return buildJavaBatchHarness(code, fnName);
+    }
+
+    return null;
 };
 
 /**

@@ -271,15 +271,19 @@ const run = async (req, res) => {
             headers: {
                 'Content-Type': 'application/json',
             },
-            timeout: 40000, // 40 seconds timeout (Render free tier has 90s limit)
+            timeout: 60000, // 60 seconds timeout (Render free tier has 90s limit)
         };
-        const executableCode = codeDriver.wrap(code, lang);
+        const batchWrapped = codeDriver.wrapBatch(code, lang);
+        const batchMode = Boolean(batchWrapped);
+        const executableCode = batchWrapped || codeDriver.wrap(code, lang);
         const response = await axios.post(
             `${compilerUrl}/api/batch`,
             {
                 language: lang,
                 code: executableCode,
-                testcases: testcases
+                testcases: testcases,
+                fastCompile: true,
+                batchMode
             },
             config
         );
@@ -348,13 +352,21 @@ const submit = async (req, res) => {
         const compilerUrl = process.env.COMPILER;
         const config = {
             headers: { 'Content-Type': 'application/json' },
-            timeout: 60000,
+            timeout: 85000,
         };
 
-        const executableCode = codeDriver.wrap(code, lang);
+        const batchWrapped = codeDriver.wrapBatch(code, lang);
+        const batchMode = Boolean(batchWrapped);
+        const executableCode = batchWrapped || codeDriver.wrap(code, lang);
         const response = await axios.post(
             `${compilerUrl}/api/batch`,
-            { language: lang, code: executableCode, testcases },
+            {
+                language: lang,
+                code: executableCode,
+                testcases,
+                failFast: true,
+                batchMode
+            },
             config
         );
 
